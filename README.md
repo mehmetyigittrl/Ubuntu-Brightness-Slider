@@ -111,6 +111,15 @@ ThinkVision E27Q-40 (DisplayPort) and T27q-20 (HDMI).
 - Leave GNOME's "Allow extension installation" setting on. The same switch controls whether
   extensions in your home folder are loaded at all; turning it off removes the sliders.
 
+## Licence
+
+MIT. Anyone may use, change and share this project for any purpose, including in commercial or
+closed-source software, as long as the copyright and permission notice are kept. The full text
+is in [LICENSE](LICENSE).
+
+The GNOME extension and `ddcutil` are separate programs with their own licences (both
+GPL-2.0-or-later). This repository contains none of their code.
+
 ## Credits
 
 Extension: [daitj/gnome-display-brightness-ddcutil](https://github.com/daitj/gnome-display-brightness-ddcutil),
