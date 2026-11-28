@@ -1,4 +1,4 @@
-# ddc-brightness-fast
+# Ubuntu-Brightness-Slider
 
 Makes the brightness sliders of the GNOME Shell extension
 [**Brightness control using ddcutil**](https://extensions.gnome.org/extension/2645/brightness-control-using-ddcutil/)
