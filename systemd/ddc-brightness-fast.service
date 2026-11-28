@@ -1,0 +1,10 @@
+[Unit]
+Description=Keep-alive DDC/CI brightness writer for the GNOME brightness extension
+
+[Service]
+ExecStart=/usr/bin/python3 -IS %h/.local/share/ddc-brightness-fast/daemon.py
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

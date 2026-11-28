@@ -1,0 +1,12 @@
+[Unit]
+Description=Watch for the brightness extension being updated by GNOME
+
+[Path]
+PathModified=%h/.local/share/gnome-shell/extensions/display-brightness-ddcutil@themightydeity.github.com/extension.js
+PathModified=%h/.local/share/gnome-shell/extension-updates/display-brightness-ddcutil@themightydeity.github.com
+PathModified=%h/.local/share/gnome-shell/extension-updates
+PathModified=%h/.local/share/gnome-shell
+PathExistsGlob=%h/.local/share/gnome-shell/extension-updates/display-brightness-ddcutil@themightydeity.github.com/extension.js
+
+[Install]
+WantedBy=default.target

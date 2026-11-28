@@ -1,0 +1,227 @@
+#!/usr/bin/python3 -IS
+"""Put the wheel-step tweak into, or take it back out of, the extension
+"Brightness control using ddcutil".
+
+GNOME Shell updates extensions by itself: it downloads a new version into
+~/.local/share/gnome-shell/extension-updates/<uuid>/ and, at the next login,
+replaces the installed extension with it. That would drop the tweak (the edits
+in extension.js and the separate fineScroll.js). This script puts the tweak
+into every copy it finds: the installed extension and a downloaded update.
+
+Safe by construction: the four edits are made only if every line they attach
+to is found exactly once, the result is checked for syntax errors, and the
+file is replaced in one step. A copy that cannot be patched is left untouched.
+
+A desktop notification is shown only when the situation changes.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+USAGE = "usage: reapply-tweak [--no-notify]   put the tweak where it is missing\n" \
+        "       reapply-tweak --remove        take the tweak back out"
+UUID = "display-brightness-ddcutil@themightydeity.github.com"
+HERE = os.path.dirname(os.path.realpath(__file__))
+DATA = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"),
+                    "gnome-shell")
+INSTALLED = os.path.join(DATA, "extensions", UUID)
+DOWNLOADED = os.path.join(DATA, "extension-updates", UUID)
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"),
+                     "ddc-brightness-fast")
+STATE = os.path.join(CACHE, "tweak-status")
+FINE_SCROLL = os.path.join(HERE, "fineScroll.js")
+MARKER = "    attachFineScroll(slider) {"
+
+LOADER = """    /*
+        added locally: load fineScroll.js lazily, so that a problem in it
+        cannot stop the sliders from being created
+     */
+    attachFineScroll(slider) {
+        if (FineScroll) {
+            FineScroll.attach(slider);
+        } else {
+            import('./fineScroll.js')
+                .then(module => {
+                    FineScroll = module;
+                    FineScroll.attach(slider);
+                })
+                .catch(e => console.error(`display-brightness-ddcutil extension: fine scroll unavailable (${e.message})`));
+        }
+    }
+
+"""
+
+# (where the text goes, the line it attaches to, the text)
+EDITS = [
+    ("after", "let monitorSignals = {};\n",
+     "/* added locally: optional fine wheel control, see fineScroll.js */\n"
+     "let FineScroll = null;\n"),
+    ("before", "        mainMenuButton.addMenuItem(allslider);\n",
+     "        this.attachFineScroll(allslider.ValueSlider);\n"),
+    ("before", "    addDisplayToPanel(display) {\n", LOADER),
+    ("after", "        display.slider = displaySlider;\n",
+     "        this.attachFineScroll(displaySlider.ValueSlider);\n"),
+]
+
+
+def read(path):
+    with open(path, encoding="utf-8") as handle:
+        return handle.read()
+
+
+def version(directory):
+    try:
+        with open(os.path.join(directory, "metadata.json"), encoding="utf-8") as handle:
+            return str(json.load(handle).get("version", "unknown"))
+    except (OSError, ValueError):
+        return "unknown"
+
+
+def has_syntax_error(path):
+    """gjs is the engine GNOME Shell runs on; it reports a syntax error before it
+    fails on the imports that only exist inside the shell."""
+    try:
+        check = subprocess.run(["/usr/bin/gjs", "-m", path], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return "SyntaxError" in check.stderr + check.stdout
+
+
+def write_atomically(directory, text):
+    """Replace extension.js with text in one step. False if the result does not parse."""
+    source = os.path.join(directory, "extension.js")
+    descriptor, temporary = tempfile.mkstemp(dir=directory, prefix=".extension.js.")
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
+            output.write(text)
+        if has_syntax_error(temporary):
+            return False
+        shutil.copymode(source, temporary)
+        os.replace(temporary, source)
+    finally:
+        if os.path.exists(temporary):
+            os.remove(temporary)
+    return True
+
+
+def joined(where, anchor, insertion):
+    return anchor + insertion if where == "after" else insertion + anchor
+
+
+def deploy_fine_scroll(directory):
+    target = os.path.join(directory, "fineScroll.js")
+    if not os.path.exists(target) or read(target) != read(FINE_SCROLL):
+        shutil.copyfile(FINE_SCROLL, target)
+
+
+def add(directory):
+    """Returns None once the copy holds the tweak, otherwise why it does not."""
+    text = read(os.path.join(directory, "extension.js"))
+    if MARKER in text:
+        return None
+    patched = text
+    for where, anchor, insertion in EDITS:
+        found = patched.count(anchor)
+        if found != 1:
+            return (f"a line the tweak attaches to was found {found} times instead of once: "
+                    f"{anchor.strip()!r}")
+        patched = patched.replace(anchor, joined(where, anchor, insertion))
+    try:    # keep the untouched file, so that it can be put back
+        os.makedirs(CACHE, exist_ok=True)
+        with open(os.path.join(CACHE, f"extension.js.upstream-{version(directory)}"),
+                  "w", encoding="utf-8") as backup:
+            backup.write(text)
+    except OSError:
+        pass
+    if not write_atomically(directory, patched):
+        return "the patched file did not parse"
+    return None
+
+
+def remove(directory):
+    """Returns None once the copy no longer holds the tweak, otherwise why it still does."""
+    text = read(os.path.join(directory, "extension.js"))
+    if MARKER in text:
+        restored = text
+        for where, anchor, insertion in EDITS:
+            if restored.count(joined(where, anchor, insertion)) != 1:
+                return "could not recognise one of the inserted pieces, so the file was left alone"
+            restored = restored.replace(joined(where, anchor, insertion), anchor)
+        if not write_atomically(directory, restored):
+            return "the cleaned-up file did not parse"
+    try:
+        os.remove(os.path.join(directory, "fineScroll.js"))
+    except FileNotFoundError:
+        pass
+    return None
+
+
+def notify(text):
+    try:
+        subprocess.run(["/usr/bin/notify-send", "-a", "Brightness slider", text],
+                       check=False, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def main():
+    arguments = sys.argv[1:]
+    taking_out = "--remove" in arguments
+    show_notifications = "--no-notify" not in arguments
+    if [argument for argument in arguments if argument not in ("--remove", "--no-notify")]:
+        print(USAGE, file=sys.stderr)
+        return 2
+    lines, failed = [], False
+    for label, directory in (("installed extension", INSTALLED), ("downloaded update", DOWNLOADED)):
+        if not os.path.isfile(os.path.join(directory, "extension.js")):
+            continue
+        if taking_out:
+            outcome = remove(directory)
+            if outcome is None:
+                lines.append(f"{label}: tweak taken out")
+            else:
+                failed = True
+                lines.append(f"{label}: tweak still present, {outcome}")
+        else:
+            deploy_fine_scroll(directory)
+            present = MARKER in read(os.path.join(directory, "extension.js"))
+            outcome = add(directory)
+            if outcome is None:
+                lines.append(f"{label}: tweak {'already present' if present else 'added'}")
+            else:
+                failed = True
+                lines.append(f"{label}: tweak NOT applied, {outcome}")
+    for line in lines:
+        print(line, flush=True)
+    if taking_out:
+        try:
+            os.remove(STATE)
+        except OSError:
+            pass
+        return 1 if failed else 0
+    if not lines:
+        return 0    # the extension is not installed
+    status = "failed" if failed else "ok"
+    previous = None
+    try:
+        if os.path.exists(STATE):
+            previous = read(STATE)
+        os.makedirs(os.path.dirname(STATE), exist_ok=True)
+        with open(STATE, "w", encoding="utf-8") as handle:
+            handle.write(status)
+    except OSError:
+        previous = None
+    if show_notifications and previous is not None and status != previous:
+        if failed:
+            notify("GNOME downloaded an update of the brightness extension that the wheel tweak "
+                   "could not be added to. After your next login the wheel will move 2 levels per "
+                   "click again.")
+        else:
+            notify("The wheel tweak of the brightness slider is back in place.")
+    return 1 if failed else 0
+
+
+sys.exit(main())

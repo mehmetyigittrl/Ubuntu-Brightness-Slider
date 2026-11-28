@@ -1,0 +1,43 @@
+#!/usr/bin/python3 -IS
+"""ddcutil stand-in for the "Brightness control using ddcutil" GNOME extension.
+
+Point the extension's "Location of the ddcutil binary" setting at this file.
+`setvcp` calls are handed to daemon.py, which keeps the monitors open and so is
+fast; everything else, and anything the daemon cannot do, runs the real ddcutil.
+"""
+import os
+import socket
+import sys
+
+SOCKET = os.path.join(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"),
+                      "ddc-brightness-fast.sock")
+DDCUTIL = "/usr/bin/ddcutil"
+
+
+def via_daemon(arguments):
+    """True if the daemon applied the write, otherwise False."""
+    words = [word for word in arguments if not word.startswith("--")]
+    try:
+        feature, value = int(words[1], 16), int(words[2])
+        bus = int(arguments[arguments.index("--bus") + 1])
+    except (IndexError, ValueError):
+        return False
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+            connection.settimeout(2.0)
+            connection.connect(SOCKET)
+            connection.sendall(f"SET {bus} {feature} {value}\n".encode())
+            reply = connection.makefile("rb").readline()
+    except OSError:
+        return False
+    return reply == b"OK\n"
+
+
+def main():
+    arguments = sys.argv[1:]
+    if arguments[:1] == ["setvcp"] and via_daemon(arguments):
+        return 0
+    os.execv(DDCUTIL, [DDCUTIL] + arguments)
+
+
+sys.exit(main())

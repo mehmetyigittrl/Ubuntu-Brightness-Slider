@@ -1,0 +1,11 @@
+[Unit]
+Description=Re-apply the wheel-step tweak to the brightness extension and its downloaded updates
+
+[Service]
+Type=oneshot
+# GNOME unpacks a downloaded update over a moment; look only once it is complete
+ExecStartPre=/usr/bin/sleep 2
+ExecStart=-/usr/bin/python3 -IS %h/.local/share/ddc-brightness-fast/reapply-tweak
+
+[Install]
+WantedBy=graphical-session.target
