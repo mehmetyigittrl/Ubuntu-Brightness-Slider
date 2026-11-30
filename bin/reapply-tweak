@@ -112,9 +112,12 @@ def joined(where, anchor, insertion):
 
 
 def deploy_fine_scroll(directory):
+    """Put fineScroll.js next to extension.js when it is missing or differs. True if it was copied."""
     target = os.path.join(directory, "fineScroll.js")
-    if not os.path.exists(target) or read(target) != read(FINE_SCROLL):
-        shutil.copyfile(FINE_SCROLL, target)
+    if os.path.exists(target) and read(target) == read(FINE_SCROLL):
+        return False
+    shutil.copyfile(FINE_SCROLL, target)
+    return True
 
 
 def add(directory):
@@ -186,11 +189,14 @@ def main():
                 failed = True
                 lines.append(f"{label}: tweak still present, {outcome}")
         else:
-            deploy_fine_scroll(directory)
+            updated = deploy_fine_scroll(directory)
             present = MARKER in read(os.path.join(directory, "extension.js"))
             outcome = add(directory)
             if outcome is None:
-                lines.append(f"{label}: tweak {'already present' if present else 'added'}")
+                state = "tweak already present" if present else "tweak added"
+                if updated and present:
+                    state += ", fineScroll.js updated"    # GNOME has to load it again
+                lines.append(f"{label}: {state}")
             else:
                 failed = True
                 lines.append(f"{label}: tweak NOT applied, {outcome}")

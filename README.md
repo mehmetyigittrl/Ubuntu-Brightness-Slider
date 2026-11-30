@@ -16,6 +16,7 @@ while it re-identifies the monitor.
 | Fast helper | `bin/daemon.py`, `bin/ddcutil-fast` | A small background process keeps the monitors' control buses open and writes the brightness itself. A slider step costs about 16 ms instead of 500 to 700 ms. |
 | Wheel tweak | `bin/fineScroll.js`, `bin/reapply-tweak` | One wheel click moves exactly one level. GNOME's own slider moves two, and some mice report one click as several events. |
 | Guard | `systemd/ddc-brightness-fast-tweak.*` | GNOME updates extensions by itself, which would wipe the tweak. The guard re-inserts it into every update GNOME downloads, before that update is installed. |
+| Installer | `install.sh`, `uninstall.sh`, `bin/extension-list` | Puts everything in place, switches the extension on and tries every monitor for real. |
 
 Everything runs as your own user. The only step that needs administrator rights is
 installing `ddcutil`.
@@ -27,11 +28,15 @@ sudo apt install ddcutil
 ./install.sh
 ```
 
-If the script says that files of the extension changed, log out and back in. GNOME reads an
-extension's code only at login.
+The installer switches the extension on as well. If the extension was only just installed,
+GNOME does not know it yet; it then comes up switched on after you log out and back in. GNOME
+reads an extension's code only at login.
 
 If the extension is not installed yet, either install it from its page (linked above) or run
 `./install.sh --with-extension`.
+
+At the end the installer tries every monitor for real, so the brightness changes briefly. For
+each monitor it says whether brightness changes work.
 
 ## Update
 
@@ -66,8 +71,8 @@ Changes take effect at once, without logging out.
 ./uninstall.sh
 ```
 
-This removes the helper, the guard and the tweak. The extension and `ddcutil` stay installed.
-Log out and back in afterwards.
+This removes the helper, the guard and the tweak. The extension and `ddcutil` stay installed, and
+the extension stays switched on, using plain `ddcutil` again. Log out and back in afterwards.
 
 ## How it works
 
@@ -77,11 +82,13 @@ Log out and back in afterwards.
 - **Safety.** The helper accepts only brightness (VCP 0x10) and backlight (0x6B) writes, keeps
   writes to one monitor at least 25 ms apart, and 250 ms after the last write reads the value
   back and repeats it if the monitor dropped it. Some monitors do drop writes: one of the two
-  this was built on ignores about 1 in 60 fast ones.
+  this was built on ignores about 1 in 60 fast ones. If a monitor still reports another value
+  after three attempts, it is ignoring the writes altogether, and you get a desktop notification.
 - **Wheel tweak.** Four small insertions in the extension's `extension.js`, plus
-  `fineScroll.js`. `reapply-tweak` makes them only if every line they attach to is found exactly
-  once, checks the result for syntax errors and writes the file in one step. If it cannot apply
-  them, it leaves the file alone and says so.
+  `fineScroll.js`. It moves the slider only through its public value, which is the same in GNOME
+  Shell 46 and later. `reapply-tweak` makes the insertions only if every line they attach to is
+  found exactly once, checks the result for syntax errors and writes the file in one step. If it
+  cannot apply them, it leaves the file alone and says so.
 - **Guard.** GNOME Shell checks extensions.gnome.org once a day, downloads updates into
   `~/.local/share/gnome-shell/extension-updates/<uuid>/` and installs them at the next login.
   The guard watches that folder and re-inserts the tweak into the download. If an update changed
@@ -94,13 +101,71 @@ Log out and back in afterwards.
 tests/run.sh
 ```
 
-70 checks, all run against scratch copies and fake monitors. Nothing touches the installed
-helper, the real extension or a monitor.
+121 checks, all run against scratch copies and fake monitors. Nothing touches the installed
+helper, the real extension or a monitor. The wheel logic is run against copies of the slider
+code of GNOME Shell 46 and of GNOME Shell 50.
 
 ## Tested on
 
 Ubuntu 26.04, GNOME Shell 50.1 on Wayland, NVIDIA RTX 5060 with the 595 driver, Lenovo
 ThinkVision E27Q-40 (DisplayPort) and T27q-20 (HDMI).
+
+The wheel logic needs GNOME Shell 46 or later. For 46 it is tested against a copy of that
+version's slider code. It has not yet been run on a live GNOME older than 50.
+
+## Troubleshooting
+
+### No sliders appear
+
+Ask GNOME what it thinks of the extension:
+
+```sh
+gnome-extensions info display-brightness-ddcutil@themightydeity.github.com
+```
+
+If it says `Enabled: No`, switch it on:
+
+```sh
+gnome-extensions enable display-brightness-ddcutil@themightydeity.github.com
+```
+
+If GNOME says it does not know the extension, the extension was installed since your last
+login. Log out and back in; it is switched on from then on.
+
+### The slider moves but the brightness does not change
+
+The monitor takes the command but does not act on it. Software cannot force it to: on such a
+monitor even plain `ddcutil setvcp 10 <value>` has no effect. The helper notices it shortly after
+you stop moving the slider and shows a desktop notification.
+
+What to try, in this order:
+
+1. Open the monitor's own menu and try to change the brightness there. If that is greyed out
+   or missing, a picture mode is locking it. Switch off Dynamic Contrast (DCR), Low Blue Light or
+   Eye Care and auto brightness, or choose a plain preset such as sRGB or User.
+2. Check that DDC/CI is switched on in the monitor's menu.
+3. Connect the monitor through another input, HDMI instead of DisplayPort for example. Some
+   monitors ignore commands on one input but not on another.
+
+This is a known problem with a number of monitors. Reports and fixes are collected in
+[ddcutil issue #323](https://github.com/rockowitz/ddcutil/issues/323).
+
+### No monitor answers to ddcutil
+
+```sh
+ddcutil detect
+```
+
+should list each monitor. If it lists none, switch DDC/CI on in the monitor's menu and check the
+cable: some adapters and docking stations do not pass the control channel at all.
+
+### The wheel moves two levels per click
+
+- Have you logged out and back in since the installer said the extension's files changed? GNOME
+  loads an extension's code only at login.
+- Run `./install.sh`. It says whether the wheel tweak could be added. An update of the extension
+  that changed its code too much is installed without the tweak, and the guard then shows a
+  desktop notification.
 
 ## Known limits
 
@@ -110,6 +175,7 @@ ThinkVision E27Q-40 (DisplayPort) and T27q-20 (HDMI).
   monitors update about every 32 ms and 24 ms.
 - Leave GNOME's "Allow extension installation" setting on. The same switch controls whether
   extensions in your home folder are loaded at all; turning it off removes the sliders.
+- Every run of the installer changes the brightness of each monitor for a few seconds, to test it.
 
 ## Licence
 

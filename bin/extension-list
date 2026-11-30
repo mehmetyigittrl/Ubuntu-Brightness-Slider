@@ -1,0 +1,44 @@
+#!/usr/bin/python3 -IS
+"""Put an extension into, or take it out of, a GNOME list of extensions.
+
+GNOME keeps the lists of enabled and of disabled extensions as settings, in
+gsettings text form, for example  ['a@b.c', 'd@e.f']  or, when empty,  @as [].
+
+Usage: extension-list add|remove UUID    with the current list on standard input
+
+Prints the new list, or nothing when it need not change. Exits with 1 when the
+list cannot be understood, so that nothing is risked.
+"""
+import ast
+import re
+import sys
+
+USAGE = "usage: extension-list add|remove UUID    (the current list on standard input)"
+# the same shape GNOME insists on, so that nothing else can end up in its lists
+UUID_SHAPE = re.compile(r"[\w.-]+@[\w.-]+\Z")
+
+
+def main():
+    if (len(sys.argv) != 3 or sys.argv[1] not in ("add", "remove")
+            or not UUID_SHAPE.fullmatch(sys.argv[2])):
+        print(USAGE, file=sys.stderr)
+        return 2
+    action, uuid = sys.argv[1], sys.argv[2]
+    text = sys.stdin.read().strip()
+    try:
+        items = ast.literal_eval(text[4:] if text.startswith("@as ") else text)
+        if not isinstance(items, list) or not all(isinstance(item, str) for item in items):
+            raise ValueError("not a list of names")
+    except (SyntaxError, ValueError):
+        print("extension-list: could not understand the list of extensions", file=sys.stderr)
+        return 1
+    if (uuid in items) == (action == "add"):
+        return 0
+    items = [item for item in items if item != uuid]
+    if action == "add":
+        items.append(uuid)
+    print(repr(items))
+    return 0
+
+
+sys.exit(main())

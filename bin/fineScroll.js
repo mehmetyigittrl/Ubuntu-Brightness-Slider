@@ -7,6 +7,10 @@
  * the brightness by a different amount every time. This makes a click move the
  * slider by a fixed small number of brightness units.
  *
+ * It moves the slider only through its public "value", so it works the same on
+ * GNOME Shell 46 and later. Touchpads and high-resolution wheels are left to
+ * GNOME itself, whose handling of them differs from version to version.
+ *
  * Both numbers can be changed while GNOME is running, in
  * ~/.local/share/ddc-brightness-fast/wheel.json   e.g.  {"step": 1, "merge_ms": 50}
  */
@@ -33,43 +37,36 @@ function settings() {
 }
 
 function move(slider, units) {
-    const unit = slider._maxValue / 100;
-    // whole steps start from the whole number the extension acts on, so each lands exactly on it
-    if (Number.isInteger(units))
-        slider._unsnappedValue = Math.round(slider.value / unit) * unit;
-    slider._applyDelta(units * unit);
+    const max = slider.maximumValue ?? slider._maxValue ?? 1;
+    // start from the whole number the extension acts on, so each step lands exactly on one
+    const start = Math.round(slider.value * 100) * max / 100;
+    const next = Math.min(Math.max(0, start + units * max / 100), max);
+    // GNOME 50 and later keep an unrounded position besides the visible one. Keep it in
+    // step, so that GNOME's own scrolling continues from where a click left the slider.
+    if ('_unsnappedValue' in slider)
+        slider._unsnappedValue = next;
+    slider.value = next;
 }
 
 function wheelHandler(slider) {
     let lastClick = 0;
 
     return (actor, event) => {
-        if (typeof slider._applyDelta !== 'function' ||
-            event.get_flags() & Clutter.EventFlags.FLAG_POINTER_EMULATED)
+        if (event.get_flags() & Clutter.EventFlags.FLAG_POINTER_EMULATED)
+            return Clutter.EVENT_PROPAGATE;
+
+        const direction = event.get_scroll_direction();
+        // only single wheel clicks are handled here, see the note at the top
+        if (direction !== Clutter.ScrollDirection.UP && direction !== Clutter.ScrollDirection.DOWN)
             return Clutter.EVENT_PROPAGATE;
 
         const {step, merge_ms} = settings();
-        const direction = event.get_scroll_direction();
-        let units;
+        // events this close together are one physical click
+        if (Date.now() - lastClick < merge_ms)
+            return Clutter.EVENT_STOP;
+        lastClick = Date.now();
 
-        if (direction === Clutter.ScrollDirection.SMOOTH) {
-            // touchpads and high-resolution wheels report fractions of a click
-            units = step * event.get_scroll_delta()[0];
-            if (event.get_scroll_flags() & Clutter.ScrollFlags.INVERTED)
-                units = -units;
-            if (slider.get_text_direction() === Clutter.TextDirection.RTL)
-                units = -units;
-        } else if (direction === Clutter.ScrollDirection.UP || direction === Clutter.ScrollDirection.DOWN) {
-            // events this close together are one physical click
-            if (Date.now() - lastClick < merge_ms)
-                return Clutter.EVENT_STOP;
-            lastClick = Date.now();
-            units = direction === Clutter.ScrollDirection.UP ? step : -step;
-        } else {
-            return Clutter.EVENT_PROPAGATE;
-        }
-
-        move(slider, units);
+        move(slider, direction === Clutter.ScrollDirection.UP ? step : -step);
         return Clutter.EVENT_STOP;
     };
 }

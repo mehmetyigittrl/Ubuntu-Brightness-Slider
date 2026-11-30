@@ -27,6 +27,7 @@ WRITE_RETRIES = 8
 RETRY_DELAY = 0.01
 SETTLE_DELAY = 0.25               # s of quiet before the last value is confirmed
 VERIFY_ROUNDS = 2                 # bounded, so a value the monitor refuses can never loop
+NOTICE_INTERVAL = 600             # s between two notifications about one and the same monitor
 REQUEST = re.compile(rb"SET (\d{1,3}) (\d{1,3}) (\d{1,5})\n$")
 SOCKET = os.path.join(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"),
                       "ddc-brightness-fast.sock")
@@ -51,6 +52,7 @@ class Monitor:
         self.lock = threading.Lock()
         self.last_write = 0.0
         self.generation = 0    # counts writes, so a pending confirmation can tell it is stale
+        self.last_notice = 0.0
 
     def _close(self):
         if self.fd is not None:
@@ -96,31 +98,64 @@ class Monitor:
         timer.daemon = True
         timer.start()
 
-    def _confirm(self, feature, value, generation, rounds):
-        """Once the slider has settled, read the value back and repeat a write that was lost."""
-        if self.generation != generation:
-            return                          # a newer write happened; its own check will run
+    def read_back(self, feature):
+        """The value the monitor reports for the feature now, or None when there is no plain answer."""
         try:
             read = subprocess.run(
                 ["/usr/bin/ddcutil", "getvcp", "--brief", f"{feature:02X}", "--bus", str(self.bus)],
                 capture_output=True, text=True, timeout=3)
         except (OSError, subprocess.TimeoutExpired):
-            return
+            return None
+        # only ddcutil's one-line answer counts; an error message is not a value
+        answer = re.search(rf"^VCP {feature:02X} C (\d+) \d+\s*$", read.stdout, re.MULTILINE)
+        return int(answer.group(1)) if read.returncode == 0 and answer else None
+
+    def _confirm(self, feature, value, generation, rounds):
+        """Once the slider has settled, read the value back and repeat a write that was lost."""
+        if self.generation != generation:
+            return                          # a newer write happened; its own check will run
+        seen = self.read_back(feature)
         if self.generation != generation:
             return                          # a newer write raced with the read
-        fields = read.stdout.split()
-        if len(fields) >= 4 and fields[3] == str(value):
+        if seen == value:
             return                          # already correct
         # a different value, or nothing readable: the write may have been lost
+        notice = False
         with self.lock:
-            if self.generation != generation or rounds <= 0:
+            if self.generation != generation:
                 return
-            seen = fields[3] if len(fields) >= 4 else "nothing readable"
-            print(f"bus {self.bus}: value {value} did not stick (read {seen}), writing again",
-                  file=sys.stderr, flush=True)
-            generation = self._write_locked(feature, value)
+            if rounds <= 0:
+                # A monitor that still reports another value after three attempts is
+                # ignoring the writes altogether. Say so, but not more than now and then.
+                notice = seen is not None and time.monotonic() - self.last_notice >= NOTICE_INTERVAL
+                if notice:
+                    self.last_notice = time.monotonic()
+                generation = None
+            else:
+                print(f"bus {self.bus}: value {value} did not stick "
+                      f"(read {seen if seen is not None else 'nothing readable'}), writing again",
+                      file=sys.stderr, flush=True)
+                generation = self._write_locked(feature, value)
         if generation:
             self.confirm_later(feature, value, generation, rounds - 1)
+        if notice:
+            self.report_ignored(value, seen)
+
+    def report_ignored(self, value, seen):
+        """Tell the user that this monitor takes the command but does not act on it."""
+        print(f"bus {self.bus}: monitor keeps ignoring brightness {value} (it reports {seen})",
+              file=sys.stderr, flush=True)
+        try:
+            subprocess.run(
+                ["/usr/bin/notify-send", "-a", "Brightness slider",
+                 f"A monitor is not accepting brightness changes: it stays at {seen}% however the "
+                 "slider is moved. Usually a picture mode on the monitor itself locks the "
+                 "brightness, for example Dynamic Contrast or Low Blue Light. Open the monitor's "
+                 "own menu and check: if brightness cannot be changed there either, that is the "
+                 "cause."],
+                check=False, timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
 
 
 def handle(connection):

@@ -30,4 +30,8 @@ echo
 echo "== wheel tweak: putting it in and taking it out"
 bash "$HERE/reapply.sh" || status=1
 
+echo
+echo "== installer: GNOME's list of enabled extensions"
+bash "$HERE/extension-list.sh" || status=1
+
 exit "$status"

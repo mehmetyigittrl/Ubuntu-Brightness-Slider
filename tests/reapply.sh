@@ -56,6 +56,13 @@ expect "a second run changes nothing" "installed extension: tweak already presen
 cmp -s "$INSTALLED/extension.js" "$SCRATCH/patched.js"
 expect "...and leaves the file alone" 0 "$?"
 
+printf '// an outdated copy\n' > "$INSTALLED/fineScroll.js"
+run
+expect "an outdated fineScroll.js is replaced, and that is reported" \
+    "installed extension: tweak already present, fineScroll.js updated" "$output"
+cmp -s "$INSTALLED/fineScroll.js" "$ROOT/bin/fineScroll.js"
+expect "...with the project's copy" 0 "$?"
+
 make_copy "$DOWNLOADED"
 run
 expect "a downloaded update gets the tweak too" \
