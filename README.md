@@ -186,10 +186,6 @@ is in [LICENSE](LICENSE).
 The GNOME extension and `ddcutil` are separate programs with their own licences (both
 GPL-2.0-or-later). This repository contains none of their code.
 
-## Test
-
-Test change.
-
 ## Credits
 
 Extension: [daitj/gnome-display-brightness-ddcutil](https://github.com/daitj/gnome-display-brightness-ddcutil),
